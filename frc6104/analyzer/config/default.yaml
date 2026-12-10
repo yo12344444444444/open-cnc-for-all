@@ -1,0 +1,151 @@
+# Default configuration for the FRC 6104 match analyzer.
+# Every value here can be overridden with --config my.yaml (deep-merged).
+#
+# Game facts are for FRC 2026 "REBUILT presented by Haas".
+# "verified" = taken from FIRST's 2026 announcer cheat sheet (rev. 2026-01-10) and the
+# WPILib 2026 game-data page. "unverified" = an estimate; calibrate it for your venue.
+
+team: 6104
+event_key: 2026isios
+year: 2026
+
+game:
+  # verified: AUTO 0:20-0:00, TRANSITION 2:20-2:10, SHIFT1-4 25 s each, END GAME 0:30-0:00
+  auto_s: 20.0
+  # unverified: real matches pause a few seconds between AUTO and TELEOP. Set to the
+  # wall-clock gap seen in your footage (0 if the video has it cut out).
+  auto_teleop_gap_s: 3.0
+  transition_s: 10.0
+  # verified: TELEOP runs 2:20 (TRANSITION + 4 SHIFTS + END GAME = 10 + 100 + 30 s)
+  teleop_s: 140.0
+  # seconds the alliance's own HUB is active: auto + transition + 2 of 4 shifts + endgame
+  hub_active_s: 110.0
+  shift_s: 25.0
+  n_shifts: 4
+  endgame_s: 30.0
+  # verified scoring: FUEL in active HUB = 1 pt (auto + teleop), inactive HUB = 0 pts,
+  # AUTO TOWER level 1 = 15 pts (2 robots max), TELEOP TOWER L1/L2/L3 = 10/20/30,
+  # MINOR FOUL 5, MAJOR FOUL 15 (credited to the opponent).
+  # RP: win 3, tie 1, ENERGIZED >=100 fuel, SUPERCHARGED >=360 fuel, TRAVERSAL >=50 tower pts
+  # (district thresholds; regional / champs listed as TBD on the cheat sheet).
+  points:
+    fuel_active_hub: 1
+    fuel_inactive_hub: 0
+    auto_tower_l1: 15
+    tower_l1: 10
+    tower_l2: 20
+    tower_l3: 30
+    minor_foul: 5
+    major_foul: 15
+  rp_thresholds:
+    energized_fuel: 100
+    supercharged_fuel: 360
+    traversal_tower_points: 50
+
+field:
+  # Field coordinates in metres. Origin = blue alliance wall, right-hand corner as seen
+  # from the blue driver stations; +x towards the red wall, +y across the field.
+  # verified: carpet is roughly 54 ft x 27 ft (16.5 m x 8.2 m). The exact inner size below is
+  # unverified (taken as the welded-field AprilTag layout size); override if needed.
+  length_m: 16.54
+  width_m: 8.07
+  # How the red half relates to the blue half: "rotational" (180 deg) or "mirror" (about the
+  # centre line). unverified for 2026; the zone math uses this to mirror zones for red.
+  symmetry: rotational
+  robot_size_m: 0.95   # frame + bumpers, used for the image-space pixel->metre estimate
+  # Zones are defined for the BLUE alliance in blue coordinates [x0, y0, x1, y1] and mirrored
+  # for red. All zone geometry is unverified: estimated from the published field drawing.
+  # Measure your field (or the official CAD) and correct these.
+  zones:
+    own_alliance_zone: [0.0, 0.0, 4.0, 8.07]
+    own_hub: [4.0, 3.43, 5.2, 4.63]
+    own_tower: [0.0, 3.0, 1.2, 5.0]
+    own_depot: [0.0, 5.5, 0.8, 7.2]
+    own_outpost: [0.0, 0.0, 0.8, 1.4]
+    own_bump_trench: [4.0, 0.0, 5.2, 8.07]
+    neutral_zone: [5.2, 0.0, 11.34, 8.07]
+    opp_bump_trench: [11.34, 0.0, 12.54, 8.07]
+    opp_alliance_zone: [12.54, 0.0, 16.54, 8.07]
+  # A teleop "cycle" = leaving a collect zone and later reaching a score zone.
+  cycle_collect_zones: [neutral_zone, own_depot, own_outpost]
+  cycle_score_zones: [own_alliance_zone, own_hub]
+  # Where you want the robot during END GAME (HUB is active for both alliances then).
+  endgame_target_zones: [own_alliance_zone, own_hub, own_tower]
+
+video:
+  sample_fps: 5.0          # frames per second analysed (speed vs. temporal resolution)
+  analysis_width: 640      # downscale in ffmpeg before frames reach Python
+  batch_frames: 32
+  hwaccel: auto            # passed to ffmpeg -hwaccel; "none" to disable
+  ffmpeg_threads: 2        # per ffmpeg process (keep low when running matches in parallel)
+  # Region of interest in normalised image coords [x0, y0, x1, y1]; excludes broadcast
+  # overlays. Ignored when a homography gives a field polygon.
+  roi: [0.0, 0.0, 1.0, 1.0]
+  exclude_regions: []      # list of [x0, y0, x1, y1] normalised boxes to ignore (score bar)
+  match_start_s: 0.0       # seconds into the clip where AUTO starts; "auto" = motion onset
+
+detect:
+  # HSV thresholds (OpenCV ranges: H 0-179, S/V 0-255) for bumper colours.
+  red_ranges: [[[0, 110, 70], [10, 255, 255]], [[165, 110, 70], [179, 255, 255]]]
+  blue_ranges: [[[100, 130, 50], [128, 255, 255]]]
+  min_area_frac: 0.0004    # blob area relative to frame area
+  max_area_frac: 0.05
+  min_aspect: 0.6          # bumper bbox w/h bounds (bumpers are wide)
+  max_aspect: 8.0
+  morph_kernel: 3
+  merge_gap_px: 6          # merge bumper fragments of the same colour closer than this
+  onnx_conf: 0.35
+  onnx_iou: 0.5
+  onnx_input: 640
+
+track:
+  iou_match: 0.1
+  max_center_dist_frac: 0.08   # of frame diagonal, per frame at sample_fps
+  max_age_s: 1.5
+  min_hits: 3
+  static_max_disp_frac: 0.02   # tracks that never move more than this are overlays/walls
+  link_max_gap_s: 4.0          # stitch broken tracks of the same colour
+  link_max_speed_frac: 0.25    # of frame diagonal per second while stitching
+
+ocr:
+  engine: auto             # auto | tesseract | rapidocr | none
+  samples: 24              # timestamps grabbed at full resolution for OCR
+  upscale: 3.0
+  min_votes: 2
+
+metrics:
+  idle_speed_mps: 0.25
+  idle_speed_px_s: 6.0
+  idle_min_s: 2.0
+  smooth_window: 3
+  max_speed_mps: 6.0       # clamp tracker glitches
+  max_speed_px_s: 400.0    # same, when there is no homography (at analysis_width)
+  smooth_s: 0.6            # Savitzky-Golay window for positions before differentiating
+  contact_dist_m: 1.1
+  contact_dist_px_frac: 1.2   # of robot bbox width when no homography
+  contact_min_s: 0.6
+  zone_min_dwell_s: 0.6
+
+shots:
+  # FUEL ball detection (video pass at a higher frame rate than the robot pass).
+  enabled: true
+  fps: 15.0
+  # unverified: FUEL colour. Set from your footage (OpenCV HSV: H 0-179). Default = yellow.
+  hsv_ranges: [[[18, 90, 120], [38, 255, 255]]]
+  motion_thresh: 18        # grey-level change that counts as motion
+  min_area_frac: 0.00002   # ball blob area relative to the frame
+  max_area_frac: 0.0015
+  gate_frac: 0.06          # max ball jump between frames (fraction of frame diagonal)
+  max_miss: 1
+  min_track_len: 3         # frames
+  min_speed_frac_s: 0.15   # shot speed, fraction of frame diagonal per second
+  launch_up_box: 1.2       # launch region = bumper box extended upward by this x box width
+  launch_radius_box: 0.35  # ball must start within this many box widths of that region
+  continuation_s: 0.4      # a track starting this soon after another ended nearby = same ball
+  continuation_gate: 0.6   # 'nearby' = within this x gate of the old track's predicted position
+  burst_gap_s: 1.5         # shots closer than this belong to one burst/volley
+  min_cycle_s: 4.0         # ignore burst-to-burst gaps shorter than this (same volley)
+  max_cycle_s: 60.0        # and longer than this (robot was blocked/broken)
+
+feedback:
+  rules_file: feedback_rules.yaml

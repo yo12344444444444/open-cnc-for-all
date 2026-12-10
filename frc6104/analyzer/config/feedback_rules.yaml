@@ -1,0 +1,323 @@
+# Rule-based feedback. A rule fires when `metric <op> threshold`, where threshold is
+# either `value` or `ref` (another metric) times `factor` (default 1).
+# Sections: Driving | Programming/Autonomous | Robot design/mechanism | Strategy
+# priority: 1 = most important. Templates use {metric.name[:fmt]} placeholders.
+# Metrics that are missing (e.g. no video, no homography) silently skip the rule.
+# copr.* metrics come from TBA's component OPRs and are per-match estimates.
+
+rules:
+  # ------------------------------------------------------------------ stats-based
+  - id: auto_fuel_low
+    section: Programming/Autonomous
+    metric: copr.hub_auto_fuel_count.percentile
+    op: "<"
+    value: 40
+    priority: 1
+    message: >-
+      Auto FUEL is {copr.hub_auto_fuel_count:.1f} per match (event rank
+      {copr.hub_auto_fuel_count.rank}, median {copr.hub_auto_fuel_count.median:.1f}).
+      AUTO also decides which HUB goes inactive first, so it is worth more than the raw points.
+    advice: >-
+      Make a reliable preload-plus-pickup auto (score the preload, then collect from the
+      neutral zone or depot and score again) the top software priority. Check odometry drift
+      and shooter spin-up time in auto logs.
+
+  - id: teleop_fuel_low
+    section: Robot design/mechanism
+    metric: copr.hub_teleop_fuel_count.percentile
+    op: "<"
+    value: 50
+    priority: 1
+    message: >-
+      Teleop FUEL is {copr.hub_teleop_fuel_count:.1f} per match against an event median of
+      {copr.hub_teleop_fuel_count.median:.1f} and a best of {copr.hub_teleop_fuel_count.max:.0f}
+      (rank {copr.hub_teleop_fuel_count.rank}).
+    advice: >-
+      Scoring rate is set by intake width, how much the hopper holds and shots per second. Time
+      a full intake-to-empty cycle on the practice field and go after the slowest stage first.
+
+  - id: endgame_fuel_relative_strength
+    section: Strategy
+    metric: copr.hub_endgame_fuel_count.percentile
+    op: ">="
+    value: 60
+    priority: 3
+    message: >-
+      END GAME FUEL ({copr.hub_endgame_fuel_count:.1f}, percentile
+      {copr.hub_endgame_fuel_count.percentile:.0f}) is a relative strength, since both HUBs
+      are active in the last 30 s.
+    advice: >-
+      Arrive at END GAME with a full hopper. Plan the last alliance shift so that the robot
+      collects while its HUB is inactive.
+
+  - id: active_shift_low
+    section: Driving
+    metric: copr.hub_first_active_shift_count.percentile
+    op: "<"
+    value: 40
+    priority: 2
+    message: >-
+      FUEL in the first active shift is {copr.hub_first_active_shift_count:.1f} (event median
+      {copr.hub_first_active_shift_count.median:.1f}).
+    advice: >-
+      Collect during the inactive shift so the hopper is full when the HUB turns on. Drivers
+      should watch the shift timer and not be out collecting when it flips.
+
+  - id: fouls_major
+    section: Driving
+    metric: copr.majorfoulcount.rank
+    op: "<="
+    value: 8
+    priority: 2
+    message: >-
+      Major-foul COPR is {copr.majorfoulcount:.2f} per match (rank {copr.majorfoulcount.rank}
+      of the event). Each MAJOR FOUL gives the opponent 15 points. TBA's per-alliance foul
+      counts are not tied to one robot, and we have not checked who the count is charged to.
+    advice: >-
+      Watch the match video for G-rule contacts (pinning, contact in protected areas, too many
+      game pieces). Use the video module's contact metric to find each one.
+
+  - id: alliance_underperformed
+    section: Strategy
+    metric: stats.mean_luck
+    op: "<"
+    value: -15
+    priority: 2
+    message: >-
+      Alliances with {team} scored on average {stats.mean_luck:.0f} points below the OPR
+      prediction (expected wins {stats.expected_wins:.1f} vs actual {stats.wins}).
+    advice: >-
+      Do pre-match strategy with partners: who collects where, who shoots in which shift, and
+      what to do if a partner robot dies. Weak or broken partners cost more than opponents did.
+
+  - id: tough_schedule
+    section: Strategy
+    metric: stats.sos_rank
+    op: "<="
+    value: 9
+    priority: 3
+    message: >-
+      The qualification schedule was among the hardest at the event (rank {stats.sos_rank} of
+      {stats.n_teams}: weak partners and average-or-better opponents).
+    advice: >-
+      The ranking undersells the robot. Bring OPR/COPR numbers to alliance selection and talk
+      to the scouts of top captains.
+
+  - id: opr_vs_rank_gap
+    section: Strategy
+    metric: stats.opr_percentile
+    op: ">="
+    value: 50
+    priority: 2
+    message: >-
+      OPR rank {stats.opr_rank}/{stats.n_teams} (percentile {stats.opr_percentile:.0f}) is
+      much better than the record ({stats.wins}-{stats.losses}).
+    advice: >-
+      This robot is pick-list material. A one-page "why pick us" sheet (cycle count, auto
+      paths, reliability) helps captains notice it.
+
+  # ------------------------------------------------------------------ video-based
+  - id: auto_no_move
+    section: Programming/Autonomous
+    metric: video.auto_distance
+    op: "<"
+    value: 1.0
+    priority: 1
+    message: >-
+      In AUTO the robot moved only {video.auto_distance:.2f} {video.dist_unit}
+      (time to first move {video.auto_time_to_move_s:.1f} s).
+    advice: >-
+      Check that the auto routine is selected and that the drivetrain is enabled at the start.
+      A static auto gives up the pickup points and the shift-order advantage.
+
+  - id: auto_slow_start
+    section: Programming/Autonomous
+    metric: video.auto_time_to_move_s
+    op: ">"
+    value: 3.0
+    priority: 2
+    message: "The robot waited {video.auto_time_to_move_s:.1f} s before moving in AUTO."
+    advice: >-
+      Shoot the preload while moving, or start the path in parallel with shooter spin-up.
+      Every second counts in a 20 s auto.
+
+  - id: idle_high
+    section: Driving
+    metric: video.idle_pct
+    op: ">"
+    value: 20
+    priority: 1
+    message: >-
+      The robot was idle (still for more than {cfg.idle_min_s} s) {video.idle_pct:.0f}% of the
+      match (median of the other robots: {video.peer.idle_pct_median:.0f}%).
+    advice: >-
+      Check each idle stretch: waiting to shoot, a jam, or no plan? Give drivers a default
+      action for every shift.
+
+  - id: idle_vs_peers
+    section: Driving
+    metric: video.idle_pct
+    op: ">"
+    ref: video.peer.idle_pct_median
+    factor: 1.5
+    priority: 2
+    message: >-
+      Idle share {video.idle_pct:.0f}% is more than 1.5x the other robots in this match
+      ({video.peer.idle_pct_median:.0f}%).
+    advice: Look at the heatmap for spots where the robot sat.
+
+  - id: distance_low_vs_peers
+    section: Driving
+    metric: video.distance
+    op: "<"
+    ref: video.peer.distance_median
+    factor: 0.7
+    priority: 2
+    message: >-
+      Distance driven {video.distance:.1f} {video.dist_unit} is less than 70% of the median of
+      the other robots ({video.peer.distance_median:.1f}).
+    advice: >-
+      Fewer cycles usually means slow transit. Use the trench or bump route that fits the
+      robot, and practise the routes.
+
+  - id: max_speed_low
+    section: Robot design/mechanism
+    metric: video.max_speed
+    op: "<"
+    ref: video.peer.max_speed_median
+    factor: 0.75
+    priority: 3
+    message: >-
+      Top speed {video.max_speed:.2f} {video.speed_unit} is well below the other robots
+      ({video.peer.max_speed_median:.2f}).
+    advice: Check gearing, current limits and the driver speed-scaling setting.
+
+  - id: few_cycles
+    section: Driving
+    metric: video.cycles
+    op: "<"
+    ref: video.peer.cycles_median
+    factor: 0.75
+    priority: 2
+    message: >-
+      Only {video.cycles} collect-to-score cycles (median of the other robots
+      {video.peer.cycles_median:.1f}; average cycle {video.cycle_time_avg_s:.1f} s).
+    advice: Find the slowest part of the cycle (collecting, transit or shooting) and drill it.
+
+  - id: defense_received
+    section: Strategy
+    metric: video.defense_received_s
+    op: ">"
+    value: 15
+    priority: 2
+    message: "The robot spent {video.defense_received_s:.0f} s in contact with opponents on its own side (defense received)."
+    advice: >-
+      Practise escape routes (trench, bump) and a second scoring spot. Ask partners to screen
+      during active shifts.
+
+  - id: defense_given
+    section: Strategy
+    metric: video.defense_given_s
+    op: ">"
+    value: 20
+    priority: 3
+    message: "The robot played {video.defense_given_s:.0f} s of contact defense on the opponent side."
+    advice: >-
+      Make sure defense was a planned choice and was timed to the opponents' active HUB
+      shifts, and watch for foul risk.
+
+  - id: endgame_late
+    section: Strategy
+    metric: video.endgame_in_target_pct
+    op: "<"
+    value: 60
+    priority: 2
+    message: >-
+      In END GAME the robot was in its target zones only {video.endgame_in_target_pct:.0f}% of
+      the time.
+    advice: >-
+      Both HUBs are active in END GAME. Be in shooting range with FUEL when the 0:30 mark hits.
+
+  - id: tracking_weak
+    section: Programming/Autonomous
+    metric: video.track_coverage_pct
+    op: "<"
+    value: 50
+    priority: 4
+    message: >-
+      The robot was tracked in only {video.track_coverage_pct:.0f}% of frames, so treat the
+      video metrics for this match as low confidence.
+    advice: Add a homography, a --seed, or a YOLO model to make tracking more reliable.
+
+  # --- shooting / cycle metrics (video) -------------------------------------------------
+  - id: bps_low_vs_peers
+    section: Robot design/mechanism
+    metric: video.bps_burst
+    op: "<"
+    ref: video.peer.bps_burst_median
+    factor: 0.75
+    priority: 1
+    message: >-
+      Shooting rate inside a volley is {video.bps_burst:.2f} balls/s, below 75% of the other
+      robots' median ({video.peer.bps_burst_median:.2f} balls/s).
+    advice: >-
+      The bottleneck is the shooter/feeder path. Check indexer speed, whether the flywheel waits
+      to recover RPM between balls (add RPM tolerance tuning or more flywheel inertia), and
+      whether the code fires one ball at a time instead of feeding continuously.
+
+  - id: cycle_slow_vs_peers
+    section: Driving
+    metric: video.cycle_median_s
+    op: ">"
+    ref: video.peer.cycle_median_s_median
+    factor: 1.25
+    priority: 1
+    message: >-
+      Median cycle {video.cycle_median_s:.1f} s is more than 25% slower than the other robots
+      ({video.peer.cycle_median_s_median:.1f} s).
+    advice: >-
+      Compare with the shooting-rate finding. If the BPS is fine, the time goes into collecting
+      and driving: plan a fixed collect route per shift, intake on the move, and shoot from the
+      closest legal spot instead of driving to a favourite one.
+
+  - id: collect_bottleneck
+    section: Driving
+    metric: video.collect_bottleneck
+    op: "=="
+    value: 1
+    priority: 1
+    message: >-
+      The shooter is fast enough (BPS {video.bps_burst:.2f} vs {video.peer.bps_burst_median:.2f})
+      but cycles are slow ({video.cycle_median_s:.1f} s vs {video.peer.cycle_median_s_median:.1f} s).
+      The time is lost while collecting and driving, not while shooting.
+    advice: >-
+      Practise intake-on-the-move and shorter routes. Add a driver-feedback LED or rumble when the
+      robot is full, so the driver stops collecting at the right moment.
+
+  - id: shots_low_vs_peers
+    section: Strategy
+    metric: video.shots
+    op: "<"
+    ref: video.peer.shots_median
+    factor: 0.75
+    priority: 2
+    message: >-
+      {video.shots:.0f} balls shot per match vs a median of {video.peer.shots_median:.0f} for the
+      other robots.
+    advice: >-
+      Use the cycle-time and idle findings to see whether this comes from fewer cycles or smaller
+      loads per cycle. Then decide whether capacity (hopper size) or cycle count is the lever.
+
+  - id: avg_speed_low_vs_peers
+    section: Driving
+    metric: video.avg_speed
+    op: "<"
+    ref: video.peer.avg_speed_median
+    factor: 0.75
+    priority: 2
+    message: >-
+      Average driving speed {video.avg_speed:.2f} {video.speed_unit} is well below the other
+      robots ({video.peer.avg_speed_median:.2f}).
+    advice: >-
+      If top speed is normal, this is driver confidence or path choice, not gearing. Run drills
+      at full speed and check that slow mode isn't left on.

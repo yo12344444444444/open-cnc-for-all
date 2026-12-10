@@ -1,0 +1,7 @@
+__pycache__/
+analyzer/.cache/
+work_*/
+*.mp4
+*.mkv
+*.webm
+!analyzer/tests/fixtures/*

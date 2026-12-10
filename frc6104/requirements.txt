@@ -1,0 +1,10 @@
+# Python 3.11+. Also install on PATH: ffmpeg (+ffprobe), tesseract-ocr.
+yt-dlp
+numpy
+opencv-python-headless
+pyyaml
+requests
+matplotlib
+pytesseract
+pytest
+# optional: onnxruntime (YOLO robot model), rapidocr-onnxruntime (better bumper OCR), anthropic (--llm reviews)
