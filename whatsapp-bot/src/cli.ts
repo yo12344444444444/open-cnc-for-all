@@ -42,8 +42,13 @@ env.REPLY_DELAY_MAX_MS ??= '900';
 env.GROUP_MIN_GAP_MS ??= '300';
 const hasKey = { gemini: env.GEMINI_API_KEY, groq: env.GROQ_API_KEY, claude: env.ANTHROPIC_API_KEY, mock: 'x' };
 const provider = (env.LLM_PROVIDER || 'gemini') as keyof typeof hasKey;
-if (!hasKey[provider]) env.LLM_PROVIDER = 'mock';
-if (env.LLM_PROVIDER === 'mock') {
+if (!hasKey[provider]) {
+  // no key → offline mock. The LLM_RPM/LLM_RPD in .env (copied from .env.example: 5/min, 20/day) are
+  // the *Gemini* free-tier numbers; applying them to the free mock would make the demo go "tired" fast.
+  env.LLM_PROVIDER = 'mock';
+  env.LLM_RPD = '1000';
+  env.LLM_RPM = '120';
+} else if (env.LLM_PROVIDER === 'mock') {
   env.LLM_RPD ??= '200';
   env.LLM_RPM ??= '60';
 }

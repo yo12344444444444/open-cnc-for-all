@@ -1,4 +1,4 @@
-import { normalize, cleanText } from './text.js';
+import { cleanText, normalize, normalizeWithMap } from './text.js';
 
 /** Words that wake the bot for free-form chat. */
 export const WAKE_WORDS = ['בוט', 'bot'];
@@ -33,39 +33,43 @@ export interface TriggerOptions<C extends Matchable> {
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** after a name/command we need end-of-text, whitespace or punctuation — "!בוטים" is not "!בוט" */
-const BOUNDARY = `(?=$|[\\s,.:;!?،־-])`;
+/**
+ * After a name/command the next char must not continue the word — "!בוטים" is not "!בוט",
+ * "!botox" is not "!bot" — but anything else (end, space, punctuation, emoji) is fine.
+ */
+const BOUNDARY = `(?![\\p{L}\\p{N}\\p{M}_'"])`;
 
 /** Match a command at the start of `text`. Longest alias wins ("!מה הייתם מעדיפים" before "!מה"). */
 export function matchCommand<C extends Matchable>(text: string, commands: C[]): { command: C; args: string } | null {
   const t = cleanText(text);
-  const prefix = t[0];
+  const { n, map } = normalizeWithMap(t);
+  const prefix = n[0];
   if (prefix !== '!' && prefix !== '/') return null;
-  const body = t.slice(1);
-  const nbody = normalize(body);
-  let best: { command: C; len: number; words: number } | null = null;
+  const nbody = n.slice(1);
+  let best: { command: C; len: number } | null = null;
   for (const c of commands) {
     if (c.prefix !== prefix) continue;
     for (const alias of c.aliases) {
       const a = normalize(alias);
+      if (!a) continue;
       if (new RegExp(`^${escapeRe(a)}${BOUNDARY}`, 'u').test(nbody) && (!best || a.length > best.len)) {
-        best = { command: c, len: a.length, words: a.split(' ').length };
+        best = { command: c, len: a.length };
       }
     }
   }
   if (!best) return null;
-  // skip as many words as the alias has, keep the rest of the original text (newlines included)
-  const args = body.trimStart().replace(new RegExp(`^(\\S+[ \\t]*){${best.words}}`, 'u'), '');
+  // cut the ORIGINAL text right after the alias (newlines and niqqud in the args are kept)
+  const args = t.slice(map[1 + best.len]);
   return { command: best.command, args: args.replace(/^[,:\s]+/, '').trim() };
 }
 
 /** "!בוט ..." / "!bot ..." */
 function matchWakeWord(text: string): string | null {
   const t = cleanText(text);
-  const n = normalize(t);
+  const { n, map } = normalizeWithMap(t);
   for (const w of WAKE_WORDS) {
     if (new RegExp(`^!${escapeRe(w)}${BOUNDARY}`, 'u').test(n)) {
-      return t.slice(1 + w.length).replace(/^[\s,:]+/, '').trim();
+      return t.slice(map[1 + w.length]).replace(/^[\s,:]+/, '').trim();
     }
   }
   return null;
@@ -74,16 +78,18 @@ function matchWakeWord(text: string): string | null {
 /** "@ג'רבי ..." anywhere in the text (typed, not picked from the @ menu) */
 function matchNameMention(text: string, names: string[]): string | null {
   const t = cleanText(text);
-  const n = normalize(t);
+  const { n, map } = normalizeWithMap(t);
   for (const name of names) {
     const nn = normalize(name);
     if (!nn) continue;
     const re = new RegExp(`(^|\\s)@${escapeRe(nn)}${BOUNDARY}`, 'u');
     const m = re.exec(n);
     if (m) {
-      // remove the mention from the original text (same index — normalize() keeps lengths for typical input)
-      const start = m.index + m[1]!.length;
-      const removed = (t.slice(0, start) + t.slice(start + 1 + nn.length)).replace(/\s+/g, ' ').trim();
+      // map the match back to the original text — normalize() may have changed lengths (niqqud, spaces)
+      const startN = m.index + m[1]!.length;
+      const from = map[startN]!;
+      const to = map[startN + 1 + nn.length]!;
+      const removed = (t.slice(0, from) + ' ' + t.slice(to)).replace(/\s+/g, ' ').trim();
       return removed.replace(/^[,:\s]+/, '');
     }
   }

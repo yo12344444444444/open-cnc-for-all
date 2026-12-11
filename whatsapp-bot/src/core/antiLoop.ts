@@ -11,6 +11,11 @@ export type IgnoreReason =
 
 const MAX_AGE_MS = 2 * 60_000;
 
+/** true when `text` starts with 🤖 once invisible chars / whitespace are ignored */
+export function startsWithBotPrefix(text: string | undefined | null): boolean {
+  return !!text && cleanText(text).startsWith(BOT_PREFIX);
+}
+
 /**
  * The first gate every message passes. Anything that returns a reason is dropped
  * silently — never stored, never answered. This is what stops bot↔bot loops and
@@ -24,10 +29,11 @@ export function ignoreReason(
   if (msg.chatId === 'status@broadcast' || msg.chatId.endsWith('@broadcast') || msg.chatId.endsWith('@newsletter'))
     return 'status-broadcast';
   // anything that starts with the robot emoji — ours, or another bot that copied the convention
-  if (cleanText(msg.text).startsWith(BOT_PREFIX)) return 'bot-prefix';
+  if (startsWithBotPrefix(msg.text)) return 'bot-prefix';
   if (isOwnBotMessage(msg.id)) return 'own-bot-message';
   // don't answer a backlog after reconnecting
-  if (msg.timestamp && now - msg.timestamp > MAX_AGE_MS) return 'stale';
+  // an unknown/invalid timestamp (0, NaN) can't prove the message is fresh — treat it as backlog
+  if (!Number.isFinite(msg.timestamp) || msg.timestamp <= 0 || now - msg.timestamp > MAX_AGE_MS) return 'stale';
   if (!cleanText(msg.text) && !msg.media) return 'empty';
   return null;
 }

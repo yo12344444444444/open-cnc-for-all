@@ -1,5 +1,5 @@
 import { defineCommand } from './types.js';
-import { findMedia, MAX_MEDIA_BYTES } from '../util/media.js';
+import { downloadChecked, findMedia, MediaError, mediaProblem } from '../util/media.js';
 import { makeSticker } from '../util/sticker.js';
 
 export default defineCommand({
@@ -16,15 +16,22 @@ export default defineCommand({
       await ctx.reply(other ? 'כרגע רק מתמונות 📸 (וידאו בגרסה הבאה, אולי)' : 'תעשו ריפליי לתמונה עם !סטיקר 📸');
       return;
     }
-    if ((media.size ?? 0) > MAX_MEDIA_BYTES) {
+    if (mediaProblem(media)) {
       await ctx.reply('התמונה ענקית מדי 🐘');
       return;
     }
-    const webp = await makeSticker(await media.download(), {
-      caption: ctx.args,
-      pack: `${ctx.cfg.BOT_NAME} 🤖`,
-      author: ctx.msg.senderName || 'the group',
-    });
+    let webp: Buffer;
+    try {
+      webp = await makeSticker(await downloadChecked(media), {
+        caption: ctx.args,
+        pack: `${ctx.cfg.BOT_NAME} 🤖`,
+        author: ctx.msg.senderName || 'the group',
+      });
+    } catch (e) {
+      if (!(e instanceof MediaError)) throw e;
+      await ctx.reply(e.userMessage);
+      return;
+    }
     await ctx.sendSticker(webp);
   },
 });

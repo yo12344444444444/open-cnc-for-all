@@ -2,7 +2,25 @@ import type { Logger } from 'pino';
 import type { Store } from '../db/store.js';
 import { SlidingWindow, type Clock } from '../core/limits.js';
 import { dayKey, sleep as realSleep } from '../util/time.js';
-import { RateLimitError, TiredError, type LLMProvider, type LLMRequest, type LLMResult } from './LLMProvider.js';
+import {
+  BlockedError,
+  ModelUnavailableError,
+  RateLimitError,
+  TiredError,
+  type LLMProvider,
+  type LLMRequest,
+  type LLMResult,
+} from './LLMProvider.js';
+
+/** longest we'll wait in-line before the single retry; a longer retry hint skips to the next tier */
+const MAX_INLINE_WAIT_MS = 8000;
+
+/** in-character answers when the provider's safety filter blocks a reply (no extra request is spent) */
+export const REFUSALS = [
+  'וואלה על זה אני לא נוגע אפילו עם מקל של שלושה מטר 🙊',
+  'לא לא לא, לזה אני לא נכנס. תשאלו משהו אחר 😅',
+  'המסנן שלי עשה פרצוף. נעבור נושא? 🙈',
+];
 
 export interface ModelTier {
   model: string;
@@ -69,21 +87,40 @@ export class ManagedLLM {
           this.log.debug({ task: req.task, model: tier.model, ms: this.now() - started }, 'llm ok');
           return res;
         } catch (e) {
+          if (e instanceof BlockedError) return this.refusal(req, tier.model, e);
+          if (e instanceof ModelUnavailableError) {
+            this.log.warn({ task: req.task, model: tier.model, status: e.status }, 'llm model unavailable, trying next tier');
+            this.benched.set(tier.model, this.now() + 10 * 60_000);
+            break;
+          }
           if (!(e instanceof RateLimitError)) throw e;
           this.log.warn({ task: req.task, model: tier.model, attempt, daily: e.daily }, 'llm rate limited');
           if (e.daily) {
             this.benched.set(tier.model, this.now() + 3_600_000); // try again in an hour
             break;
           }
-          if (attempt === 0) {
-            await this.sleep(Math.min(e.retryAfterMs ?? 2000 + Math.random() * 2000, 8000));
+          const wait = e.retryAfterMs ?? 2000 + Math.random() * 2000;
+          if (attempt === 0 && wait <= MAX_INLINE_WAIT_MS) {
+            await this.sleep(wait);
             if (!this.available(tier)) break;
             continue;
           }
-          this.benched.set(tier.model, this.now() + 60_000);
+          // a long retry hint ("retry in 40s") or the retry failed too: bench it, try the next tier
+          this.benched.set(tier.model, this.now() + Math.max(60_000, e.retryAfterMs ?? 0));
+          break;
         }
       }
     }
     throw new TiredError();
+  }
+
+  /**
+   * Safety-blocked answer: for chat-like tasks reply with a canned in-character refusal instead of
+   * "something broke". JSON tasks and the internal memory job can't use free text, so they rethrow.
+   */
+  private refusal(req: LLMRequest, model: string, e: BlockedError): LLMResult {
+    this.log.warn({ task: req.task, model, reason: e.reason }, 'llm response blocked by safety filter');
+    if (req.json || req.task === 'memory') throw e;
+    return { text: REFUSALS[Math.floor(Math.random() * REFUSALS.length)]!, model, blocked: true };
   }
 }

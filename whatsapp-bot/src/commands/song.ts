@@ -12,7 +12,7 @@ export default defineCommand({
       await ctx.reply('על מה השיר? !שיר על הבוס שלי 🎤');
       return;
     }
-    const song = await ctx.ask('song', `שיר על: ${ctx.args}`, {
+    const song = await ctx.ask('song', `שיר על: ${ctx.args.slice(0, 300)}`, {
       temperature: 1.1,
       instructions:
         'Write a short, funny, ORIGINAL rhyming poem (4–8 short lines) about the topic, in Hebrew (English if asked in English). ' +

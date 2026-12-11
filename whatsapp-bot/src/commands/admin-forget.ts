@@ -11,7 +11,8 @@ export default defineCommand({
   async run(ctx) {
     let targets: string[];
     if (ctx.msg.isGroup) targets = [ctx.msg.chatId];
-    else if (ctx.args.trim() === 'all') targets = ctx.cfg.ALLOWED_GROUPS;
+    // "all" = every chat with stored data, also groups since removed from ALLOWED_GROUPS
+    else if (ctx.args.trim() === 'all') targets = [...new Set([...ctx.cfg.ALLOWED_GROUPS, ...ctx.store.storedChatIds()])];
     else if (ctx.args.trim()) targets = [ctx.args.trim()];
     else {
       await ctx.reply('איזו קבוצה? /forget <groupId> או /forget all');

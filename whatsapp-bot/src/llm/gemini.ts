@@ -1,5 +1,19 @@
 import { ApiError, GoogleGenAI, HarmBlockThreshold, HarmCategory, ThinkingLevel } from '@google/genai';
-import { looksDaily, parseRetryAfter, RateLimitError, type LLMProvider, type LLMRequest, type LLMResult } from './LLMProvider.js';
+import {
+  BlockedError,
+  looksDaily,
+  ModelUnavailableError,
+  parseRetryAfter,
+  RateLimitError,
+  type LLMProvider,
+  type LLMRequest,
+  type LLMResult,
+} from './LLMProvider.js';
+
+/** finish reasons that mean "the safety/policy filter ate the answer" */
+const BLOCKED_FINISH = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION', 'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT']);
+/** one hung request must not hang the command forever */
+const REQUEST_TIMEOUT_MS = 60_000;
 
 /**
  * Google Gemini (free tier from https://aistudio.google.com/apikey).
@@ -15,7 +29,8 @@ export class GeminiProvider implements LLMProvider {
 
   constructor(apiKey: string) {
     if (!apiKey) throw new Error('GEMINI_API_KEY is missing (get a free one at https://aistudio.google.com/apikey)');
-    this.ai = new GoogleGenAI({ apiKey });
+    // no SDK-level retries: every HTTP attempt must go through ManagedLLM's free-tier budget
+    this.ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: REQUEST_TIMEOUT_MS } });
   }
 
   /** ids of the models this key can use (for the startup sanity check) */
@@ -63,12 +78,26 @@ export class GeminiProvider implements LLMProvider {
           res = await call(false);
         } else throw e;
       }
+      const blockReason = res.promptFeedback?.blockReason;
+      if (blockReason) throw new BlockedError(String(blockReason));
+      const finish = String(res.candidates?.[0]?.finishReason ?? 'unknown');
       const text = (res.text ?? '').trim();
-      if (!text) throw new Error(`empty response (finish: ${res.candidates?.[0]?.finishReason ?? 'unknown'})`);
+      if (!text) {
+        if (BLOCKED_FINISH.has(finish)) throw new BlockedError(finish);
+        throw new Error(`empty response (finish: ${finish})`);
+      }
       return { text, model };
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 429 || e.status === 503)) {
-        throw new RateLimitError(`gemini ${e.status}`, parseRetryAfter(e.message), looksDaily(e.message));
+      if (e instanceof ApiError) {
+        if (e.status === 429) {
+          throw new RateLimitError(`gemini ${e.status}`, parseRetryAfter(e.message), looksDaily(e.message));
+        }
+        // overloaded / transient server errors: back off, retry once, then the fallback model
+        if (e.status === 500 || e.status === 502 || e.status === 503 || e.status === 504) {
+          throw new RateLimitError(`gemini ${e.status}`, parseRetryAfter(e.message));
+        }
+        // unknown/retired model name or no access to it: skip straight to the next tier
+        if (e.status === 404 || e.status === 403) throw new ModelUnavailableError(`gemini ${e.status} for ${model}`, e.status);
       }
       throw e;
     }

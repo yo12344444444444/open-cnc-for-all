@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { userKey } from '../core/ids.js';
+import { dayKey } from '../util/time.js';
 
 export interface StoredMessage {
   id: string;
@@ -29,7 +30,9 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (chat_id, id)
 );
 CREATE INDEX IF NOT EXISTS messages_chat_ts ON messages(chat_id, ts);
+CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts);
 CREATE TABLE IF NOT EXISTS bot_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS bot_messages_ts ON bot_messages(ts);
 CREATE TABLE IF NOT EXISTS group_settings (
   chat_id TEXT PRIMARY KEY, vibe TEXT, summary TEXT NOT NULL DEFAULT '', summary_ts INTEGER NOT NULL DEFAULT 0,
   last_trigger_ts INTEGER NOT NULL DEFAULT 0
@@ -43,6 +46,19 @@ CREATE TABLE IF NOT EXISTS scores (
 CREATE TABLE IF NOT EXISTS usage (key TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, day));
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
+
+/**
+ * Display names are chosen by the users themselves and end up in the LLM system prompt (opt-out list):
+ * one line, no control chars / quotes / brackets, max 60 chars.
+ */
+export function cleanName(name: string): string {
+  return name
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
+    .replace(/["`<>{}[\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+}
 
 export class Store {
   readonly db: Database.Database;
@@ -115,8 +131,21 @@ export class Store {
     const cutoff = now - this.opts.retentionDays * 86_400_000;
     const a = this.db.prepare('DELETE FROM messages WHERE ts < ?').run(cutoff).changes;
     const b = this.db.prepare('DELETE FROM bot_messages WHERE ts < ?').run(cutoff).changes;
-    this.db.prepare('DELETE FROM usage WHERE day < ?').run(new Date(now - 30 * 86_400_000).toISOString().slice(0, 10));
+    // usage days are written with dayKey() (local TZ, "YYYY-MM-DD") — compare with the same format
+    this.db.prepare('DELETE FROM usage WHERE day < ?').run(dayKey(now - 30 * 86_400_000));
     return a + b;
+  }
+
+  /** every chat that has anything stored (for "/forget all", incl. groups no longer in ALLOWED_GROUPS) */
+  storedChatIds(): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT chat_id FROM messages UNION SELECT chat_id FROM bot_messages
+           UNION SELECT chat_id FROM group_settings WHERE summary != ''`,
+        )
+        .all() as { chat_id: string }[]
+    ).map((r) => r.chat_id);
   }
 
   /** /forget — wipe a group's stored chat + memory summary (scores and opt-outs are kept) */
@@ -158,10 +187,10 @@ export class Store {
 
   // ---------------- people / opt-outs ----------------
   rememberPerson(id: string, name: string) {
-    if (!name) return;
+    if (!cleanName(name)) return;
     this.db
       .prepare('INSERT OR REPLACE INTO people (user_key, name, ts) VALUES (?, ?, ?)')
-      .run(userKey(id), name.slice(0, 60), Date.now());
+      .run(userKey(id), cleanName(name), Date.now());
   }
 
   personName(id: string): string | undefined {
@@ -181,7 +210,7 @@ export class Store {
 
   optedOutNames(): string[] {
     return (
-      this.db.prepare('SELECT p.name FROM optouts o JOIN people p ON p.user_key = o.user_key').all() as { name: string }[]
+      this.db.prepare('SELECT DISTINCT p.name FROM optouts o JOIN people p ON p.user_key = o.user_key').all() as { name: string }[]
     ).map((r) => r.name);
   }
 

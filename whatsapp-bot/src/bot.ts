@@ -5,7 +5,7 @@ import type { ManagedLLM } from './llm/managed.js';
 import { TiredError, type Part, type Turn } from './llm/LLMProvider.js';
 import type { Command, CommandContext, ListenContext, ReplyOptions } from './commands/types.js';
 import type { IncomingMessage, SentRef, Transport } from './transport/Transport.js';
-import { ignoreReason } from './core/antiLoop.js';
+import { ignoreReason, startsWithBotPrefix } from './core/antiLoop.js';
 import { detectTrigger, type Trigger } from './core/triggers.js';
 import { ChatQueue, Limits } from './core/limits.js';
 import { buildSystemPrompt } from './core/persona.js';
@@ -43,6 +43,9 @@ export class Bot {
   /** chats that recently woke the bot — the ONLY chats it may post to */
   private activeChats = new Map<string, number>();
   private summarizing = new Set<string>();
+  /** messages being handled right now (so shutdown can wait for them) */
+  private inflight = new Set<Promise<void>>();
+  private stopped = false;
 
   constructor(d: BotDeps) {
     this.cfg = d.cfg;
@@ -89,17 +92,38 @@ export class Bot {
     if (!q) return false;
     if (this.store.isBotMessage(q.id)) return true;
     // fallback for messages sent before the DB existed: from our account AND marked as bot
-    return q.fromSelf && q.text.trim().startsWith('🤖');
+    return q.fromSelf && startsWithBotPrefix(q.text);
   }
 
   // ------------------------------------------------------------------ pipeline
 
   async handle(msg: IncomingMessage): Promise<void> {
-    try {
-      await this.process(msg);
-    } catch (e) {
+    if (this.stopped) return;
+    const p = this.process(msg).catch((e) => {
       this.log.error({ err: e, chat: msg.chatId }, 'handler crashed');
+    });
+    this.inflight.add(p);
+    try {
+      await p;
+    } finally {
+      this.inflight.delete(p);
     }
+  }
+
+  /**
+   * Stop taking new messages and stop posting, then wait (at most `timeoutMs`) for the
+   * messages already being handled, so the DB isn't closed under their feet.
+   */
+  async stop(timeoutMs = 5000): Promise<void> {
+    this.stopped = true;
+    if (!this.inflight.size) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((r) => {
+      timer = setTimeout(r, timeoutMs);
+      timer.unref?.();
+    });
+    await Promise.race([Promise.allSettled([...this.inflight]), timeout]);
+    clearTimeout(timer);
   }
 
   private async process(msg: IncomingMessage): Promise<void> {
@@ -154,7 +178,7 @@ export class Bot {
 
     const args = trigger.kind === 'command' ? trigger.args : trigger.prompt;
     this.log.info({ chat: msg.chatId, cmd: command.name, admin }, 'trigger');
-    this.activeChats.set(msg.chatId, this.now());
+    this.markActive(msg.chatId);
 
     const ctx = this.makeContext(msg, command, args, admin);
 
@@ -192,7 +216,9 @@ export class Bot {
       }
     }
 
-    if (inGroup && command.name === 'chat') void this.maybeUpdateMemory(msg.chatId);
+    if (inGroup && command.name === 'chat' && !this.stopped) {
+      void this.maybeUpdateMemory(msg.chatId).catch((e) => this.log.warn({ err: e }, 'memory update failed'));
+    }
   }
 
   private resolve(t: Trigger<Command>): Command | undefined {
@@ -219,8 +245,16 @@ export class Bot {
 
   // ------------------------------------------------------------------ sending
 
+  private markActive(chatId: string) {
+    const t = this.now();
+    // prune expired entries so the map stays small
+    for (const [k, at] of this.activeChats) if (t - at >= ACTIVE_CHAT_MS) this.activeChats.delete(k);
+    this.activeChats.set(chatId, t);
+  }
+
   /** posting is only allowed into a chat that woke the bot recently — no unsolicited messages, ever */
   private mayPost(chatId: string): boolean {
+    if (this.stopped) return false;
     const t = this.activeChats.get(chatId);
     return t !== undefined && this.now() - t < ACTIVE_CHAT_MS;
   }
@@ -237,12 +271,14 @@ export class Bot {
       return undefined;
     }
     return this.queue.run(chatId, async () => {
+      if (this.stopped) return undefined;
       // human-like: typing… then send (1–4 s by default)
       if (!opts.fast) {
         await this.transport.setTyping(chatId, true).catch(() => undefined);
         await this.sleep(randInt(this.cfg.REPLY_DELAY_MIN_MS, this.cfg.REPLY_DELAY_MAX_MS));
         await this.transport.setTyping(chatId, false).catch(() => undefined);
       }
+      if (this.stopped) return undefined;
       const sendOpts = { quoted: opts.quote === false ? undefined : msg, mentions: opts.mentions };
       let sent: SentRef;
       if (kind.poll) sent = await this.transport.sendPoll(chatId, withPrefix(kind.poll.name), kind.poll.options, sendOpts);
@@ -256,7 +292,7 @@ export class Bot {
           chat_id: chatId,
           sender_id: 'bot',
           sender_name: this.cfg.BOT_NAME,
-          text: withPrefix(text),
+          text: withPrefix(clamp(text)),
           ts: this.now(),
           fromBot: true,
         });

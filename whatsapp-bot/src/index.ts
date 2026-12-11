@@ -51,12 +51,27 @@ if (llm.provider instanceof GeminiProvider) {
 
 const alert = async (text: string) => {
   log.fatal({ alert: text }, 'ALERT');
-  store.setKv('pending_alert', text);
+  try {
+    store.setKv('pending_alert', text);
+  } catch (e) {
+    log.warn({ err: e }, 'could not store the pending alert');
+  }
   await pushAlert(cfg.ALERT_WEBHOOK_URL, text, log);
+};
+
+// When WhatsApp logged us out / replaced / banned the session, stay up but idle. Exiting would make
+// PM2/Docker restart us straight into a reconnect or a new pairing-code request — a loop that looks
+// exactly like the bot-like behaviour that gets numbers banned.
+let idleKeepAlive: NodeJS.Timeout | undefined;
+const goIdle = (status: string) => {
+  if (idleKeepAlive) return;
+  log.error({ status }, 'WhatsApp connection ended for good — staying idle. Fix the cause, then restart the bot.');
+  idleKeepAlive = setInterval(() => undefined, 3_600_000); // intentionally NOT unref'd
 };
 
 const transport = new BaileysTransport(cfg, log, {
   alert,
+  onTerminal: goIdle,
   onOpen: async () => {
     // tell the owner (privately) about anything that happened while we were down
     const pending = store.getKv('pending_alert');
@@ -84,7 +99,9 @@ async function shutdown(signal: string, code = 0) {
   const force = setTimeout(() => process.exit(code), 10_000);
   force.unref();
   try {
+    await bot.stop(5000); // stop taking messages, let in-flight replies finish
     await transport.stop();
+    clearInterval(idleKeepAlive);
     store.close();
   } catch (e) {
     log.error({ err: e }, 'error during shutdown');

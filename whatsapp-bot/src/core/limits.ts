@@ -6,17 +6,32 @@ export type Clock = () => number;
 /** In-memory sliding window: at most `max` hits per `windowMs` per key. */
 export class SlidingWindow {
   private hits = new Map<string, number[]>();
+  private lastSweep = 0;
   constructor(
     private readonly max: number,
     private readonly windowMs: number,
     private readonly now: Clock = Date.now,
   ) {}
 
+  /** keys whose hits all expired are dropped, so the map can't grow forever (one key per user/model) */
+  private sweep(t: number) {
+    if (t - this.lastSweep < this.windowMs) return;
+    this.lastSweep = t;
+    for (const [k, arr] of this.hits) if (!arr.some((x) => t - x < this.windowMs)) this.hits.delete(k);
+  }
+
   private recent(key: string): number[] {
     const t = this.now();
+    this.sweep(t);
     const arr = (this.hits.get(key) ?? []).filter((x) => t - x < this.windowMs);
-    this.hits.set(key, arr);
+    if (arr.length) this.hits.set(key, arr);
+    else this.hits.delete(key);
     return arr;
+  }
+
+  /** number of keys currently tracked (for tests / diagnostics) */
+  get size(): number {
+    return this.hits.size;
   }
 
   /** would one more hit fit? (does not record) */
@@ -27,7 +42,9 @@ export class SlidingWindow {
   /** record a hit if it fits; returns false when over the limit */
   tryHit(key: string): boolean {
     if (!this.canHit(key)) return false;
-    this.recent(key).push(this.now());
+    const arr = this.recent(key);
+    arr.push(this.now());
+    this.hits.set(key, arr);
     return true;
   }
 
@@ -60,6 +77,7 @@ export class Limits {
   private users: SlidingWindow;
   private heavy = new Map<string, number>();
   private warned = new Map<string, number>();
+  private lastSweep = 0;
 
   constructor(
     private readonly cfg: LimitsConfig,
@@ -77,8 +95,24 @@ export class Limits {
     return true;
   }
 
+  /** drop expired warn/cooldown entries (keys include the day, so they'd pile up forever otherwise) */
+  private sweep() {
+    const t = this.now();
+    if (t - this.lastSweep < 3_600_000) return;
+    this.lastSweep = t;
+    for (const [k, at] of this.warned) if (t - at >= 86_400_000) this.warned.delete(k);
+    const cd = this.cfg.heavyCooldownSec * 1000;
+    for (const [k, at] of this.heavy) if (t - at >= cd) this.heavy.delete(k);
+  }
+
+  /** tracked in-memory keys (for tests / diagnostics) */
+  get trackedKeys(): number {
+    return this.warned.size + this.heavy.size + this.users.size;
+  }
+
   /** Called once per trigger, before doing any work. Records the user hit when allowed. */
   check(chatId: string, userKey: string, heavyCommand?: string): LimitVerdict {
+    this.sweep();
     if (this.groupRepliesToday(chatId) >= this.cfg.groupDailyCap) {
       return { ok: false, reason: 'group-cap', warn: this.once(`cap:${chatId}:${dayKey(this.now())}`, 86_400_000) };
     }
@@ -140,6 +174,11 @@ export class ChatQueue {
         }
       });
     this.tails.set(chatId, next);
+    // forget the tail once it settles (unless something queued behind it meanwhile)
+    const done = () => {
+      if (this.tails.get(chatId) === next) this.tails.delete(chatId);
+    };
+    next.then(done, done);
     return next;
   }
 }

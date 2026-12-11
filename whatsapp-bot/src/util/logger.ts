@@ -3,17 +3,33 @@ import path from 'node:path';
 import pino, { type Logger } from 'pino';
 
 /** Keys that must never reach a log line. */
-const REDACT = [
-  '*.apiKey',
-  '*.GEMINI_API_KEY',
-  '*.GROQ_API_KEY',
-  '*.ANTHROPIC_API_KEY',
-  '*.authorization',
-  '*.Authorization',
-  '*.headers["x-api-key"]',
-  '*.creds',
-  '*.keys',
+const SECRET_KEYS = [
+  'apiKey',
+  'api_key',
+  'token',
+  'accessToken',
+  'password',
+  'secret',
+  'GEMINI_API_KEY',
+  'GROQ_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'ALERT_WEBHOOK_URL',
+  'authorization',
+  'Authorization',
+  'headers["x-api-key"]',
+  'headers["x-goog-api-key"]',
+  'headers.authorization',
+  'headers.Authorization',
+  'creds',
+  'keys',
+  'noiseKey',
+  'signedIdentityKey',
+  'signedPreKey',
+  'advSecretKey',
+  'pairingCode',
 ];
+/** Keys that must never reach a log line — at the top level and up to two objects deep. */
+const REDACT = SECRET_KEYS.flatMap((k) => [k, `*.${k}`, `*.*.${k}`]);
 
 let root: Logger | undefined;
 
@@ -45,8 +61,9 @@ export function createLogger(opts: { level: string; dir?: string; toFile?: boole
 }
 
 /** Silent-ish logger for tests and the CLI. */
-export function quietLogger(level = 'silent'): Logger {
-  return pino({ level, redact: { paths: REDACT, censor: '[secret]' } });
+export function quietLogger(level = 'silent', dest?: pino.DestinationStream): Logger {
+  const opts = { level, redact: { paths: REDACT, censor: '[secret]' } };
+  return dest ? pino(opts, dest) : pino(opts);
 }
 
 export function getLogger(): Logger {

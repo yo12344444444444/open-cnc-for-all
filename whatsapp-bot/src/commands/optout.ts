@@ -9,7 +9,11 @@ export default defineCommand({
   where: 'both',
   async run(ctx) {
     ctx.store.optOut(ctx.msg.senderId, ctx.msg.senderAltId);
-    if (ctx.msg.senderName) ctx.store.rememberPerson(ctx.msg.senderId, ctx.msg.senderName);
+    if (ctx.msg.senderName) {
+      // remember the name under both JID variants (LID + phone) so name-based checks work from either
+      ctx.store.rememberPerson(ctx.msg.senderId, ctx.msg.senderName);
+      if (ctx.msg.senderAltId) ctx.store.rememberPerson(ctx.msg.senderAltId, ctx.msg.senderName);
+    }
     await ctx.reply('סגור 🫡 נכנסת לרשימה המוגנת — לנצח. אף צלייה לא תיגע בך 😇');
   },
 });
