@@ -1,0 +1,20 @@
+services:
+  bot:
+    build: .
+    image: whatsapp-fun-bot:latest
+    container_name: whatsapp-fun-bot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+      LOG_DIR: /app/logs
+    volumes:
+      - ./data:/app/data                       # WhatsApp login + SQLite (keep it!)
+      - ./logs:/app/logs                       # rotating log files
+      - ./personality.md:/app/personality.md:ro  # edit on the host, no rebuild needed
+      - ./personas:/app/personas:ro
+    stop_grace_period: 15s
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
