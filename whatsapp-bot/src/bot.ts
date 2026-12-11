@@ -290,6 +290,7 @@ export class Bot {
       sendPoll: (name, options) => this.send(msg, null, {}, { poll: { name, options } }),
       sendSticker: (webp) => this.send(msg, null, {}, { sticker: webp }),
       nameOf: (jid) => this.nameOf(jid),
+      listGroups: () => this.transport.listGroups(),
       ask: async (task, userText, o = {}) => {
         const system = buildSystemPrompt({
           botName: this.cfg.BOT_NAME,

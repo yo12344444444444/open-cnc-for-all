@@ -1,0 +1,28 @@
+# demo script: npm run cli < demo.txt
+me: מישהו בא לים היום?
+dana: !בוט מה קורה
+:reply חחח אתה מצחיק
+avi: @ג'רבי תגיד משהו חכם
+noa: !עזרה
+dana: !טריוויה כדורגל
+avi: 1
+noa: 2
+dana: ארגנטינה
+dana: !טבלה
+avi: !אל תצלה אותי
+dana: !צלה @avi
+noa: !צלה @dana
+avi: !החלט פיצה או סושי או שווארמה
+noa: !מה הייתם מעדיפים
+avi: !שיר על הבוס שלי
+:as noa
+:img כשהבוט מתעורר
+:replyimg !סטיקר יאללה ביי
+noa: !סכם
+:dm /status
+:dm /vibe drama-queen
+me: !בוט יו
+# rate limit demo: 6 triggers in a minute from one person → one 'slow down', then silence
+dana: !בוט 1
+dana: !בוט 2
+dana: !בוט 3

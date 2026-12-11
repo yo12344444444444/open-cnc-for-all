@@ -43,6 +43,8 @@ export interface CommandContext {
   sendSticker(webp: Buffer): Promise<SentRef | undefined>;
   /** call the LLM with the persona as system prompt. Throws TiredError when the budget is gone. */
   ask(task: string, userText: string, opts?: AskOptions): Promise<string>;
+  /** groups the bot's account is in (admin /groups) */
+  listGroups(): Promise<{ id: string; name: string }[]>;
   /** display name for a JID (from people we've seen), or a fallback */
   nameOf(jid: string): string;
 }
