@@ -1,3 +1,5 @@
+🇮🇱 [לגרסה בעברית](DEPLOY.he.md)
+
 # 🚀 Deploying the bot 24/7, for free
 
 Two options:

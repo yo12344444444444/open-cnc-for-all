@@ -1,3 +1,5 @@
+🇮🇱 [לגרסה בעברית](README.he.md)
+
 # 🤖 ג'רבי: a WhatsApp group-chat bot for you and your friends
 
 A funny, sarcastic Israeli teenager who lives in your group chat. It roasts (nicely), runs trivia, makes stickers, writes songs, makes dramatic decisions and summarizes what you missed. It runs for **$0**: Gemini free tier, free hosting and open-source libraries.
