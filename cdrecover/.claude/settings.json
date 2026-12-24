@@ -1,0 +1,6 @@
+{
+  "permissions": {
+    "allow": ["Bash(python run.py:*)", "Bash(python -m pytest:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"],
+    "deny": ["Bash(git push:*)"]
+  }
+}
