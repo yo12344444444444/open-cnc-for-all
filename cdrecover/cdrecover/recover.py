@@ -35,12 +35,15 @@ def recover(live, captures, base, slug, topic_id):
         return True
 
     # 1. Edit history: exact text, exact time.
+    final = {r.number: r for r in sorted(live.revisions, key=lambda r: r.rev)}
     for r in live.revisions:
         if is_placeholder(r.before) or not r.before:
             continue
         p = live.posts[r.number]
-        if ident(r.before) in (ident(p.text), ident(p.extra.get("raw", ""))):
-            continue   # changed back since: nothing is lost
+        # Changed back since, so nothing is lost. Compared exactly where possible: link-only edits count.
+        if r.before == final[r.number].after or (
+                is_placeholder(r.after) and ident(r.before) in (ident(p.text), ident(p.extra.get("raw", "")))):
+            continue
         removed = is_placeholder(r.after) and is_gone(r.number)
         items.append(_item(r.number, "deleted" if removed else "edited", r.before,
                            replaced_by=None if is_placeholder(r.after) else r.after, author=p.author,

@@ -298,3 +298,18 @@ def test_wayback_stops_when_refused(world):
     f = Fake(world)
     got, line = archives.wayback(f, B, "my-thread", T, 0)
     assert got == [] and "403" in line and sum("id_/" in u for u in f.asked) == 3
+
+
+def test_link_only_edit_is_kept_and_reverted_text_is_not():
+    R = lambda rev, a, b: Revision(1, a, b, "2026-02-01T00:00:00Z", None, None, "", rev)
+    link = [R(2, "see [this](http://a.test)", "see [this](http://b.test)")]
+    assert len(merge([P(1, "<p>see <a>this</a></p>")], [], revisions=link)[0]) == 1
+    back = [R(3, "typo", "fine"), R(2, "fine", "typo")]
+    assert [i["text"] for i in merge([P(1, "<p>fine</p>")], [], revisions=back)[0]] == ["typo"]
+
+
+def test_live_site_diff_table_classes():
+    """Markup as served by Chief Delphi on 2026-12-24."""
+    t = ('<table class="markdown"><tr><td class="--previous">(<del>old</del>)</td><td class="--current"><ins>new </ins>(x)</td></tr>'
+         '<tr><td></td><td class="--current"><ins>more</ins></td></tr></table>')
+    assert discourse.columns(t) == ("(old)", "new (x)\nmore")
